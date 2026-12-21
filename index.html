@@ -136,6 +136,70 @@ body { font-family:'Reggae One',system-ui,sans-serif; }
   transition:border-color .2s;
 }
 #overlay-inp:focus { border-color:#555; }
+
+#testMe, #ratings button, #stackedWords button {
+  font:14px 'Reggae One',system-ui,sans-serif;
+  cursor:pointer; touch-action:manipulation; min-height:44px;
+  border:0; border-radius:22px; padding:0 16px;
+}
+#testMe {
+  position:absolute; top:0; left:42px;
+  color:#18263c; background:transparent;
+}
+#testMe::before {
+  content:""; position:absolute; inset:8px 2px;
+  border:1px solid currentColor; border-radius:16px; opacity:.5;
+}
+#testMe:hover::before { opacity:1; }
+#testMe:disabled { display:none; }
+#testTargets { position:absolute; inset:0; overflow:hidden; }
+#testTargets button {
+  position:absolute; min-width:44px; min-height:44px;
+  transform:translate(-50%,-50%); background:transparent; border:0;
+  border-radius:6px; touch-action:manipulation;
+}
+#testTargets button:enabled, #testSentence:enabled { cursor:pointer; }
+#testTargets button:disabled { pointer-events:none; }
+#testSentence {
+  background:none; color:inherit; width:100%; min-height:44px;
+  border:0; touch-action:manipulation; user-select:none;
+}
+#testSentence:disabled { opacity:1; -webkit-text-fill-color:currentColor; }
+#ratings {
+  position:fixed; z-index:2; top:4px; left:50%; transform:translateX(-50%);
+  white-space:nowrap;
+}
+@media (max-width:520px) {
+  #ratings { top:auto; bottom:4px; }
+  body:has(#ratings:not([hidden])) { padding-bottom:56px; }
+}
+
+/* The canvas reads this same palette. The user's light/dark and colour
+   preferences remain untouched underneath it. */
+body.testing {
+  --sky:#0a1730; --hill:#152e50; --ink:#c2dbfa;
+  --tile:#1c3e65; --edge:#83addb; --text:#f4f9ff;
+  --cue:#ffda8a; --known:#99efd9; --missed:#ffc1b5;
+  background:var(--sky) !important; color:var(--text);
+}
+.testing #bottom { background:var(--sky) !important; transition:none; }
+.testing #testMe, .testing #sentenceNotice { color:var(--ink) !important; }
+.testing #pawWrap, .testing #inputRow, .testing #sentOut, .testing #devTools { display:none !important; }
+.testing :focus-visible { outline:2px solid var(--cue); outline-offset:-2px; }
+#testSentence .masked {
+  color:transparent; -webkit-text-fill-color:transparent;
+  background:var(--tile); box-shadow:inset 0 0 0 2px var(--cue);
+  border-radius:4px; -webkit-box-decoration-break:clone; box-decoration-break:clone;
+}
+#testSentence .revealed { color:var(--cue); }
+#ratings button { color:var(--sky); background:var(--known); }
+#ratings button + button { margin-left:6px; background:var(--missed); }
+#stackedWords {
+  display:none; margin:auto; max-width:90vw; padding:8px; border:1px solid var(--edge);
+  border-radius:16px; background:var(--sky); color:var(--text); text-align:center;
+}
+#stackedWords:popover-open { display:block; }
+#stackedWords button { margin:4px; background:var(--tile); color:var(--text); }
 </style>
 </head>
 <body>
@@ -149,7 +213,13 @@ body { font-family:'Reggae One',system-ui,sans-serif; }
 </div>
 <div style="position:relative;line-height:0;">
   <canvas id="c"></canvas>
+  <div id="testTargets" hidden></div>
+  <button id="testMe" aria-pressed="false" disabled>test me</button>
 </div>
+<div id="ratings" hidden>
+  <button id="knew">knew it ✓</button><button id="missed">didn't ✗</button>
+</div>
+<div id="stackedWords" popover>Which word to hide?<div></div></div>
 <div id="tooltip"></div>
 <div class="bottom" id="bottom">
   <div class="bottom-inner" id="bottomInner">
@@ -169,6 +239,7 @@ body { font-family:'Reggae One',system-ui,sans-serif; }
         </svg>
       </div>
       <div class="sent" id="sentOut"></div>
+      <button class="sent" id="testSentence" dir="auto" hidden></button>
     </div>
     <div id="sentenceNotice" class="sentence-notice" role="status" hidden></div>
     <div class="input-row" id="inputRow">
@@ -306,6 +377,7 @@ var _inputFocus = false;
 var _leaveTimer = null;
 
 function setInputOpen(open){
+  if(document.body.classList.contains('testing')) return;
   if(_practiceActive && !open) return;
   _inputOpen = open;
   var row  = document.getElementById('inputRow');
@@ -549,6 +621,8 @@ function go(){
 
   var sent=document.getElementById('sentOut');
   if(!raw){
+    var testButton=document.getElementById('testMe');
+    if(testButton) testButton.disabled=true;
     if(sent) sent.textContent='';
     updateSentenceNotice(false);
     _firstInput=true;exitPractice();return;
@@ -628,14 +702,18 @@ function randEx(){return EXAMPLES[Math.floor(Math.random()*EXAMPLES.length)];}
 })();
 
 var _rt;
-window.addEventListener('resize',function(){clearTimeout(_rt);_rt=setTimeout(function(){if(state.words.length)render();},120);});
+window.addEventListener('resize',function(){clearTimeout(_rt);_rt=setTimeout(function(){
+  if(state.words.length) render(recall.view);
+},120);});
 document.fonts.ready.then(function(){
+  if(!_firstInput) return;
   randomHP();
   var urlText=new URLSearchParams(window.location.search).get('text');
   var raw=urlText?urlText:EXAMPLES[Math.floor(Math.random()*EXAMPLES.length)];
   document.getElementById('inp').value=raw;
-  setTimeout(function(){if(urlText)go();else setThread(raw);},250);
+  setTimeout(function(){if(!_firstInput)return;if(urlText)go();else setThread(raw);},250);
 });
 </script>
+<script src="assets/recall.js"></script>
 </body>
 </html>
