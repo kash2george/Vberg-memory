@@ -1022,10 +1022,10 @@ function rrPath(x,y,w,h){
   ctx.lineTo(x+r,y+h);ctx.quadraticCurveTo(x,y+h,x,y+h-r);
   ctx.lineTo(x,y+r);ctx.quadraticCurveTo(x,y,x+r,y);ctx.closePath();
 }
-function drawBox(x,y,bw,bh,word,col,fs,alpha){
+function drawBox(x,y,bw,bh,word,col,fs,alpha,plain=noColor){
   var T=isDark?THEMES.dark:THEMES.light;
   ctx.save();ctx.globalAlpha=alpha==null?1:alpha;
-  if(noColor){
+  if(plain){
     ctx.font=fs+'px '+FONT;ctx.textAlign='left';ctx.textBaseline='middle';
     ctx.fillStyle=T.ink;ctx.fillText(word,x+PH,y+bh/2);
   }else{
@@ -1038,7 +1038,7 @@ function drawBox(x,y,bw,bh,word,col,fs,alpha){
   ctx.restore();
 }
 
-function drawCanvasButtons(CW){
+function drawCanvasButtons(CW,theme){
   canvasBtns=[];
   var defs=[
     {id:'meme',  x:BTN_M,               y:BTN_M,label:'😶',tip:'Meme face',  on:false},
@@ -1049,10 +1049,10 @@ function drawCanvasButtons(CW){
   defs.forEach(function(d){
     ctx.save();ctx.globalAlpha=.75;
     ctx.beginPath();ctx.arc(d.x,d.y,BTN_R,0,Math.PI*2);
-    ctx.fillStyle=d.on?(isDark?'rgba(255,255,255,.22)':'rgba(0,0,0,.18)'):(isDark?'rgba(255,255,255,.12)':'rgba(255,255,255,.55)');
-    ctx.fill();ctx.strokeStyle=isDark?'rgba(255,255,255,.25)':'rgba(0,0,0,.2)';ctx.lineWidth=1.2;ctx.stroke();ctx.restore();
+    ctx.fillStyle=theme?theme.hill:d.on?(isDark?'rgba(255,255,255,.22)':'rgba(0,0,0,.18)'):(isDark?'rgba(255,255,255,.12)':'rgba(255,255,255,.55)');
+    ctx.fill();ctx.strokeStyle=theme?theme.ink:isDark?'rgba(255,255,255,.25)':'rgba(0,0,0,.2)';ctx.lineWidth=1.2;ctx.stroke();ctx.restore();
     ctx.save();ctx.font='11px system-ui';ctx.textAlign='center';ctx.textBaseline='middle';
-    ctx.fillStyle=isDark?'#ddd':'#222';ctx.fillText(d.label,d.x,d.y);ctx.restore();
+    ctx.fillStyle=theme?theme.ink:isDark?'#ddd':'#222';ctx.fillText(d.label,d.x,d.y);ctx.restore();
     canvasBtns.push({id:d.id,x:d.x,y:d.y,r:BTN_R,tip:d.tip});
   });
 }
@@ -1232,14 +1232,10 @@ function drawGuides(CW, GY, CX, scale, hP, aP){
 /* ══════════════════════════════════════════════════════
    RENDER
    ══════════════════════════════════════════════════════ */
-function render(){
+function render(view){
   if(!state.words.length)return;
-  var T=isDark?THEMES.dark:THEMES.light;
-  var dpr=Math.min(window.devicePixelRatio||1,2);
   var CW=cv.offsetWidth||680;
   var CH=Math.round(CW*.56);
-  cv.width=CW*dpr;cv.height=CH*dpr;cv.style.height=CH+'px';
-  ctx.scale(dpr,dpr);
   offCv.width=CW;offCv.height=1;
 
   var GY=CH-5;
@@ -1250,20 +1246,11 @@ function render(){
   var hP=HP.h, aP=HP.a*DBG.TRK_AP_SCALE;
   _cvCache = {key:'', pts:[]};
 
-  ctx.fillStyle=noColor?(isDark?'#111':'#f5f0e8'):T.sky;
-  ctx.fillRect(0,0,CW,GY);
-  drawHillFill(T,CX,GY,scale,CW);
-  drawFace(CX,GY,scale,T.ink);
-
-  ctx.lineCap='butt';
-  ctx.beginPath();ctx.moveTo(0,GY);ctx.lineTo(CW,GY);
-  ctx.strokeStyle=T.ink;ctx.lineWidth=2.2;ctx.stroke();
-
   var W=state.words.length;
   var baseFs=Math.max(12,Math.min(18,Math.floor(CW/42)));
-  var boxes=computeLayout(W,CX,GY,scale,hP,aP,baseFs,CW);
+  wordBoxes=computeLayout(W,CX,GY,scale,hP,aP,baseFs,CW).filter(Boolean);
 
-  wordBoxes=[];groupCenters=[];groupCircles=[];
+  groupCenters=[];groupCircles=[];
   var grps=getGroupArrays();
   var posData=computeWordPositions(W,state.G,CX,GY,scale,hP,aP,CW);
   var allAxesGC=posData.pts;
@@ -1282,6 +1269,26 @@ function render(){
     }
   }
 
+  paintHill(view);
+}
+
+// A change of appearance can reuse the last layout, including manual adjustments.
+// The board and normal mode supply no view override.
+function paintHill(view){
+  var {CW,CH,CX,GY,scale}=L;
+  var T=view?view.theme:isDark?THEMES.dark:THEMES.light;
+  var dpr=Math.min(window.devicePixelRatio||1,2);
+  cv.width=CW*dpr;cv.height=CH*dpr;cv.style.height=CH+'px';
+  ctx.scale(dpr,dpr);
+  ctx.fillStyle=!view&&noColor?(isDark?'#111':'#f5f0e8'):T.sky;
+  ctx.fillRect(0,0,CW,GY);
+  drawHillFill(T,CX,GY,scale,CW);
+  drawFace(CX,GY,scale,T.ink);
+
+  ctx.lineCap='butt';
+  ctx.beginPath();ctx.moveTo(0,GY);ctx.lineTo(CW,GY);
+  ctx.strokeStyle=T.ink;ctx.lineWidth=2.2;ctx.stroke();
+
   if(drag.active&&!noColor){
     var tg=nearestGroup(drag.mx);
     if(tg>=0&&tg!==groupOf(drag.wi)){
@@ -1289,12 +1296,10 @@ function render(){
     }
   }
 
-  for(var wi=0;wi<W;wi++){
-    var box=boxes[wi];
-    if(!box) continue;
-    wordBoxes.push(box);
-    if(!drag.active||drag.wi!==wi)
-      drawBox(box.x,box.y,box.w,box.h,state.words[wi],COLS[box.gi%COLS.length],box.fs,1);
+  if(view) view.drawWords(wordBoxes, state.words);
+  else for(var box of wordBoxes){
+    if(drag.active&&drag.wi===box.wi) continue;
+    drawBox(box.x,box.y,box.w,box.h,state.words[box.wi],COLS[box.gi%COLS.length],box.fs,1);
   }
 
   drawHillStroke(T,CX,GY,scale,CW);
@@ -1308,9 +1313,11 @@ function render(){
     }
   }
 
-  drawCanvasButtons(CW);
-  drawGuides(CW, GY, CX, scale, hP, aP);
-  applyTheme();
+  drawCanvasButtons(CW,view && T);
+  if(!view){
+    drawGuides(CW, GY, CX, scale, HP.h, HP.a*DBG.TRK_AP_SCALE);
+    applyTheme();
+  }
 }
 
 function applyTheme(){
@@ -1319,6 +1326,11 @@ function applyTheme(){
   var sent=document.getElementById('sentOut');
   var notice=document.getElementById('sentenceNotice');
   var inp=document.getElementById('inp');
+  var testButton=document.getElementById('testMe');
+  if(testButton){
+    testButton.classList.toggle('dark',isDark);
+    testButton.disabled=state.charMode || !sent.textContent;
+  }
   if(bot)  bot.style.background=noColor?(isDark?'#111':'#f5f0e8'):T.botBg;
   if(sent) sent.style.color=noColor?(isDark?'#666':'#aaa'):T.sentC;
   if(notice) notice.style.color=T.inputC;
