@@ -1,49 +1,68 @@
 /* ── answer checker ──────────────────────────────────── */
 
+// Sentence punctuation, quotes, brackets and invisible direction marks. Signs
+// such as + - # % carry meaning (C++, -5, 50%) and stay part of the word.
+const EDGE = '[.,;:!?¡¿،؛؟۔"\'\\p{Pi}\\p{Pf}\\p{Ps}\\p{Pe}\\p{Cf}]+';
+const EDGES = new RegExp('^'+EDGE+'|'+EDGE+'$','gu');
+// A lone dash, slash, bullet, arrow or emoji is not something to type.
+const TYPEABLE = /[\p{L}\p{N}\p{Sc}+=<>#%&@*]/u;
+
 // The words of a text, without the punctuation around them. Letters keep
 // their case for display; å, ä, ö and Arabic letters stay distinct letters.
 // NFKC also joins split accents and undoes the ligatures of PDF copies.
 function answerWords(text){
-  return text.replace(/[’‘ʼ´`]/g,"'").normalize('NFKC').split(/\s+/)
-    .map(w => w.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}\p{M}]+$/gu,''))
-    .filter(Boolean);
+  return text.replace(/[’‘ʼ´`]/g,"'").normalize('NFKC').replace(/[‐‑‒–—−]/g,'-').split(/\s+/)
+    .map(w => w.replace(EDGES,''))
+    .filter(w => TYPEABLE.test(w));
 }
 
-// Levenshtein alignment. Returns the total cost and [expected, typed] pairs;
-// a pair with one side undefined is something missing or something extra.
-function alignEdits(expected, typed, size, change){
-  const cost = [[0]], via = [[]];
-  for(let i=1; i<=expected.length; i++){ cost[i] = [cost[i-1][0]+size(expected[i-1])]; via[i] = ['missing']; }
-  for(let j=1; j<=typed.length; j++){ cost[0][j] = cost[0][j-1]+size(typed[j-1]); via[0][j] = 'extra'; }
-  for(let i=1; i<=expected.length; i++) for(let j=1; j<=typed.length; j++){
-    const pair = cost[i-1][j-1]+change(expected[i-1],typed[j-1]);
-    const missing = cost[i-1][j]+size(expected[i-1]);
-    const extra = cost[i][j-1]+size(typed[j-1]);
-    const best = cost[i][j] = Math.min(pair,missing,extra);
-    via[i][j] = best === pair ? 'pair' : best === missing ? 'missing' : 'extra';
-  }
-  const pairs = [];
-  for(let i=expected.length, j=typed.length; i || j;){
-    const step = via[i][j];
-    pairs.unshift([step === 'extra' ? undefined : expected[--i], step === 'missing' ? undefined : typed[--j]]);
-  }
-  return {cost:cost[expected.length][typed.length], pairs};
-}
+const sameLetter = (a,b) => a !== undefined && b !== undefined && a.toLowerCase() === b.toLowerCase();
 
+// Levenshtein alignment. Returns the distance and [expected, typed] pairs;
+// a pair with one side undefined is a missing or an extra letter.
 function alignLetters(expected, typed){
-  return alignEdits(Array.from(expected), Array.from(typed), () => 1,
-    (a,b) => a.toLowerCase() === b.toLowerCase() ? 0 : 1);
+  const want = Array.from(expected), got = Array.from(typed);
+  const cost = Array.from({length:want.length+1}, (_,i) => [i]);
+  for(let j=1; j<=got.length; j++) cost[0][j] = j;
+  const change = (i,j) => cost[i-1][j-1] + (sameLetter(want[i-1],got[j-1]) ? 0 : 1);
+  for(let i=1; i<=want.length; i++) for(let j=1; j<=got.length; j++)
+    cost[i][j] = Math.min(change(i,j), cost[i-1][j]+1, cost[i][j-1]+1);
+  const pairs = [];
+  for(let i=want.length, j=got.length; i || j;){
+    if(i && j && cost[i][j] === change(i,j)) pairs.unshift([want[--i],got[--j]]);
+    else if(i && cost[i][j] === cost[i-1][j]+1) pairs.unshift([want[--i],undefined]);
+    else pairs.unshift([undefined,got[--j]]);
+  }
+  return {cost:cost[want.length][got.length], pairs};
 }
 
 // Words are aligned before letters, so one forgotten word does not turn the
-// rest of a group red. Each word becomes runs of ok / wrong / missing letters.
+// rest of a group red. Up to four words may also match one, with the spaces
+// between them counted as letters: "vikan" for "vi kan" is a single mistake.
+const WORD_STEPS = [[1,1],[1,0],[0,1],[2,1],[1,2],[3,1],[1,3],[4,1],[1,4]];
+function alignWords(want, got){
+  const best = Array.from({length:want.length+1}, () => []);
+  for(let i=0; i<=want.length; i++) for(let j=0; j<=got.length; j++){
+    if(!i && !j){ best[0][0] = {cost:0}; continue; }
+    for(const [di,dj] of WORD_STEPS){
+      if(di > i || dj > j) continue;
+      const part = alignLetters(want.slice(i-di,i).join(' '), got.slice(j-dj,j).join(' '));
+      const from = best[i-di][j-dj], cost = from.cost+part.cost;
+      if(!best[i][j] || cost < best[i][j].cost) best[i][j] = {cost, from, pairs:part.pairs};
+    }
+  }
+  const end = best[want.length][got.length], parts = [];
+  for(let step=end; step.from; step=step.from) parts.unshift(step.pairs);
+  return {cost:end.cost, parts};
+}
+
+// Each part of the answer becomes runs of ok / wrong / missing letters.
 function markAnswer(expected, typed){
-  const {cost, pairs} = alignEdits(answerWords(expected), answerWords(typed),
-    w => Array.from(w).length, (a,b) => alignLetters(a,b).cost);
-  const words = pairs.map(([want='', got='']) => {
+  const {cost, parts} = alignWords(answerWords(expected), answerWords(typed));
+  const words = parts.map(pairs => {
     const runs = [];
-    for(const [a,b] of alignLetters(want,got).pairs){
-      const mark = b === undefined ? 'missing' : a !== undefined && a.toLowerCase() === b.toLowerCase() ? 'ok' : 'wrong';
+    for(const [a,b] of pairs){
+      const mark = b === undefined ? 'missing' : sameLetter(a,b) ? 'ok' : 'wrong';
       const text = b === undefined ? '_' : b;
       const last = runs[runs.length-1];
       if(last && last.mark === mark) last.text += text;
@@ -60,7 +79,6 @@ function markAnswer(expected, typed){
 // so the two instances of a repeated word can have different scores.
 function createRecallSession(words, groups, record){
   const canTestSentence = words.length <= 20 && groups.every(g => g.length <= 4);
-  // A lone "/" or "–" has nothing to type.
   const testable = i => answerWords(words[i]).length > 0;
   let mode = null, prompt = null, marks = [];
 
@@ -131,13 +149,21 @@ function recordRecall(id, {kind, start, end}, known){
 
 /* ── page ────────────────────────────────────────────── */
 
+// How much of the page a phone keyboard covers from below, and what is left.
+// Android shrinks the page itself (covered = 0); iOS only the visual viewport.
+// A pinch zoom also shrinks that viewport, but it is not a keyboard.
+function visibleArea(pageHeight, vv){
+  if(!vv || vv.scale > 1.01) return {covered:0, height:pageHeight};
+  return {covered:Math.max(0, Math.round(pageHeight-vv.offsetTop-vv.height)), height:Math.round(vv.height)};
+}
+
 function setupRecall(){
   const el = id => document.getElementById(id);
   const toggle = el('testMe'), menu = el('testMenu');
   const wordMode = el('testWord'), sentenceMode = el('testGroups');
   const targets = el('testTargets'), stacked = el('stackedWords');
   const sentence = el('testSentence'), check = el('answerCheck');
-  const input = el('inp'), showMe = el('showMe');
+  const input = el('inp'), showMe = el('showMe'), bottom = el('bottom');
   let session, view, borrowed;
 
   for(const button of document.querySelectorAll('.round')){
@@ -171,6 +197,18 @@ function setupRecall(){
       else input.setAttribute(name, value);
     }
   }
+
+  // Keep the answer line and "show me" above the keyboard, and the hidden part
+  // of a long sentence in view inside what is left.
+  function fitAnswer(){
+    if(!session || !session.prompt) return;
+    const {covered, height} = visibleArea(document.documentElement.clientHeight, window.visualViewport);
+    bottom.style.setProperty('--covered', covered+'px');
+    bottom.style.setProperty('--visible', height+'px');
+    sentence.parentNode.scrollTop = sentence.querySelector('.masked').offsetTop;
+  }
+  window.addEventListener('resize', fitAnswer);
+  if(window.visualViewport) for(const type of ['resize','scroll']) visualViewport.addEventListener(type, fitAnswer);
 
   function enter(){
     clearTimeout(_leaveTimer);
@@ -230,6 +268,8 @@ function setupRecall(){
     sentence.replaceChildren();
     check.replaceChildren();
     document.body.classList.remove('testing','answering');
+    bottom.style.removeProperty('--covered');
+    bottom.style.removeProperty('--visible');
     paintHill();
   }
 
@@ -259,6 +299,7 @@ function setupRecall(){
       if(start) sentence.append(' ');
       sentence.append(run);
     }
+    fitAnswer();
   }
 
   // Ask for the current prompt, if there is one, with an empty line.
@@ -371,5 +412,5 @@ function setupRecall(){
   return {get view(){ return view; }, submit};
 }
 
-if(typeof module !== 'undefined') module.exports = {answerWords, markAnswer, createRecallSession, sentenceId, recordRecall};
+if(typeof module !== 'undefined') module.exports = {answerWords, markAnswer, visibleArea, createRecallSession, sentenceId, recordRecall};
 else window.recall = setupRecall();

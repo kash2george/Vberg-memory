@@ -182,11 +182,27 @@ body.testing {
 .testing #pawWrap, .testing #sentOut, .testing #devTools { display:none !important; }
 .testing :focus-visible { outline:2px solid var(--cue); outline-offset:-2px; }
 .testing #inputRow { display:none; }
-/* Sticky keeps the answer line above a phone keyboard. 16px stops iOS zoom. */
-.testing.answering #bottom { position:sticky; bottom:0; z-index:1; }
-.testing.answering #inputRow {
-  display:flex; align-items:center; max-height:none; opacity:1; transition:none;
+/* The panel sits above a phone keyboard and leaves the row of round buttons
+   free. When space is short the sentence scrolls; the answer line never does. */
+.testing.answering #bottom { position:sticky; bottom:var(--covered,0px); z-index:1; }
+.testing.answering #bottomInner {
+  display:flex; flex-direction:column;
+  max-height:max(112px, calc(var(--visible,100vh) - 44px));
 }
+.testing.answering #bottomInner > :first-child {
+  flex:0 1 auto; min-height:32px; overflow-y:auto; align-items:flex-start !important;
+}
+.testing.answering #answerCheck { flex:0 1 auto; min-height:0; overflow-y:auto; }
+.testing.answering #answerCheck:not(:empty) { min-height:28px; }
+.testing.answering #sentenceNotice { display:none; }
+.testing.answering #inputRow {
+  display:flex; flex:none; align-items:center; max-height:none; opacity:1; transition:none;
+}
+@media (max-height:480px) {
+  .testing.answering #bottomInner { padding-block:4px; }
+  .testing.answering #inputRow { margin-top:0; }
+}
+/* 16px stops iOS from zooming in on focus. */
 .testing #inp {
   background:var(--tile) !important; color:var(--text) !important;
   font-size:16px; min-height:44px; min-width:0; transition:none;

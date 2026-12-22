@@ -1,7 +1,7 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const {readFileSync} = require('node:fs');
-const {answerWords, markAnswer, createRecallSession, sentenceId, recordRecall} = require('../assets/recall.js');
+const {answerWords, markAnswer, visibleArea, createRecallSession, sentenceId, recordRecall} = require('../assets/recall.js');
 
 function stubStorage(t, store){
   const original = Object.getOwnPropertyDescriptor(globalThis,'localStorage');
@@ -25,6 +25,50 @@ test('case, surrounding punctuation and extra spaces are ignored', () => {
     ['risk / hot','risk hot'], ['e\uFB03cient','efficient']
   ]) assert.equal(markAnswer(expected,typed).correct, true, expected+' = '+typed);
   assert.deepEqual(answerWords(' / “Risk”, – '), ['Risk']);
+});
+
+test('only sentence punctuation is stripped: + - # % are part of the word', () => {
+  for(const [expected,typed] of [['C++','C'],['C#','C'],['-5','5'],['50%','50']]){
+    assert.equal(markAnswer(expected,typed).correct, false, expected+' is not '+typed);
+    assert.equal(markAnswer(expected,expected.toLowerCase()).correct, true);
+  }
+  assert.equal(markAnswer('-5','+5').almost, true);
+  assert.equal(marks('+5','-5'), '[-]5');
+  assert.equal(marks('C++','C'), 'C__');
+  for(const [expected,typed] of [
+    ['(C++),','c++'], ['“-5”.','-5'], ['\u22125','-5'], ['[50%]!','50%'], ['…hot؟','hot'], ['\u200Fمرحبا،','مرحبا']
+  ]) assert.equal(markAnswer(expected,typed).correct, true, expected+' = '+typed);
+  assert.deepEqual(answerWords('a + b – c / d → 🙂'), ['a','+','b','c','d']);
+
+  const answers = [];
+  const s = createRecallSession(['We','learn','C++'], [[0],[1],[2]], (_,known) => answers.push(known));
+  s.start('word');
+  s.pickWord(2);
+  s.submit('C');
+  assert.deepEqual(answers, [false]);
+});
+
+test('a missing or extra space is one mistake', () => {
+  for(const [expected,typed,shown] of [
+    ['vi kan','vikan','vi_kan'], ['risk','ris k','ris[ ]k'],
+    ['vi kan testa','vi kantesta','vi kan_testa'], ['هذا مثال','هذامثال','هذا_مثال']
+  ]){
+    const result = markAnswer(expected,typed);
+    assert.deepEqual([result.distance,result.almost],[1,true],typed);
+    assert.equal(marks(expected,typed), shown);
+  }
+  assert.equal(markAnswer('vi kan','vikon').distance, 2, 'a space and a letter');
+  assert.equal(markAnswer('vi kan testa nu','vikantestanu').distance, 3);
+});
+
+test('the answer panel is lifted by what the phone keyboard covers', () => {
+  const vv = (height,offsetTop=0,scale=1) => ({height,offsetTop,scale});
+  assert.deepEqual(visibleArea(375,vv(375)), {covered:0,height:375});       // no keyboard
+  assert.deepEqual(visibleArea(150,vv(150)), {covered:0,height:150});       // Android: page shrinks
+  assert.deepEqual(visibleArea(375,vv(150)), {covered:225,height:150});     // iOS: only the visual viewport
+  assert.deepEqual(visibleArea(375,vv(150,100)), {covered:125,height:150}); // iOS, scrolled to the input
+  assert.deepEqual(visibleArea(375,vv(180,40,2)), {covered:0,height:375});  // pinch zoom
+  assert.deepEqual(visibleArea(375,undefined), {covered:0,height:375});
 });
 
 test('Swedish and Arabic letters are real letters, and one edit is almost', () => {
