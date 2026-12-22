@@ -1,7 +1,7 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const {readFileSync} = require('node:fs');
-const {createRecallSession, sentenceId, recordRecall} = require('../assets/recall.js');
+const {answerWords, markAnswer, createRecallSession, sentenceId, recordRecall} = require('../assets/recall.js');
 
 function stubStorage(t, store){
   const original = Object.getOwnPropertyDescriptor(globalThis,'localStorage');
@@ -12,21 +12,74 @@ function stubStorage(t, store){
   });
 }
 
-test('a word must be revealed before scoring, and a response is counted once', () => {
+// [x] = wrong or extra letter, _ = missing letter.
+function marks(expected, typed){
+  return markAnswer(expected, typed).words.map(runs => runs.map(({mark,text}) =>
+    mark === 'wrong' ? '['+text+']' : text).join('')).join(' ');
+}
+
+test('case, surrounding punctuation and extra spaces are ignored', () => {
+  for(const [expected,typed] of [
+    ['Risk','risk'], ['hot.','hot'], ['«Hot»,','  HOT!  '], ['och hjälper oss.','Och  hjälper   oss'],
+    ['a\u030Angra','ångra'], ['don’t',"don't"], ['مرحبا؟','مرحبا'], ['TCP/IP','tcp/ip'],
+    ['risk / hot','risk hot'], ['e\uFB03cient','efficient']
+  ]) assert.equal(markAnswer(expected,typed).correct, true, expected+' = '+typed);
+  assert.deepEqual(answerWords(' / “Risk”, – '), ['Risk']);
+});
+
+test('Swedish and Arabic letters are real letters, and one edit is almost', () => {
+  for(const [expected,typed,shown] of [
+    ['hjälper','hjalper','hj[a]lper'],   // changed
+    ['hjälper','hjäper','hjä_per'],      // missing
+    ['hot','hoot','h[o]ot'],             // extra
+    ['för','for','f[o]r'], ['på','pa','p[a]'],
+    ['الكلمات','الكلمت','الكلم_ت'], ['مدرسة','مدرسه','مدرس[ه]']
+  ]){
+    const result = markAnswer(expected,typed);
+    assert.deepEqual([result.distance,result.almost,result.correct],[1,true,false],typed);
+    assert.equal(marks(expected,typed), shown);
+  }
+  const two = markAnswer('risk','riks');
+  assert.deepEqual([two.distance,two.almost],[2,false]);
+  assert.equal(marks('Risk','RiSx'), 'RiS[x]');
+  assert.equal(marks('risk','?'), '____');
+});
+
+test('a group is checked word by word', () => {
+  assert.equal(marks('reviews the plan','reviews plan'), 'reviews ___ plan');
+  assert.equal(marks('reviews the plan','reviews all the plan'), 'reviews [all] the plan');
+  assert.equal(marks('och hjälper oss','och hjalper oss'), 'och hj[a]lper oss');
+  assert.equal(markAnswer('och hjälper oss','och hjalper oss').almost, true);
+  assert.equal(markAnswer('vi kan','kan vi').correct, false);
+});
+
+test('only the first try is scored, and a miss can still be corrected', () => {
   const answers = [];
-  const s = createRecallSession(['vi','kan','vi'], [[0,1],[2]], (...args) => answers.push(args));
-  s.tapWord(2);
-  s.tapSentence();
-  s.tapWord(0);
-  s.rate(true);
-  assert.equal(answers.length, 0);
+  const s = createRecallSession(['vi','kan','vi'], [[0,1],[2]], (p,known) => answers.push([p.kind,p.start,p.end,known]));
+  s.pickWord(2);
+  assert.equal(s.prompt, null, 'nothing is hidden before Word is chosen');
+  s.start('word');
+  s.pickWord(2);
   assert.equal(s.selected(2), true);
   assert.equal(s.selected(0), false);
-  s.tapWord(2);
-  s.rate(false);
-  s.rate(true);
-  assert.deepEqual(answers, [[{kind:'word', start:2, end:3, revealed:true}, false]]);
-  assert.equal(s.prompt, null);
+  assert.equal(s.submit('  '), null);
+  s.showMe();
+  assert.equal(s.selected(2), true, 'show me needs a wrong answer first');
+  assert.equal(s.submit('v').almost, true);
+  s.submit('x');
+  assert.equal(s.submit('Vi').correct, true);
+  assert.equal(s.submit('Vi'), null);
+  assert.deepEqual(answers, [['word',2,3,false]]);
+  assert.deepEqual([s.mark(0),s.mark(2),s.prompt], [null,'known',null]);
+
+  s.pickWord(0);
+  s.pickWord(1);                       // changed my mind: no score for 0
+  s.submit('kan');
+  assert.deepEqual(answers.slice(1), [['word',1,2,true]]);
+  s.pickWord(0);
+  s.submit('nej');
+  s.showMe();
+  assert.deepEqual([s.mark(0),s.prompt], ['missed',null]);
 });
 
 test('the sentence follows existing ranges in logical order, including RTL', () => {
@@ -35,17 +88,16 @@ test('the sentence follows existing ranges in logical order, including RTL', () 
   const before = JSON.stringify({words,groups});
   const answers = [];
   const s = createRecallSession(words,groups, (p,known) => answers.push([p.start,p.end,known]));
-  s.tapSentence();
+  s.start('sentence');
   for(const [i,group] of groups.entries()){
     assert.deepEqual(words.map((_,j)=>j).filter(s.selected), group);
-    assert.equal(s.prompt.revealed, false);
-    s.rate(false);
-    assert.equal(answers.length, i);
-    if(i === 1) s.tapWord(group[0]);
-    else s.tapSentence();
-    s.rate(i !== 1);
+    s.pickWord(5);
+    assert.equal(s.prompt.kind, 'group');
+    if(i === 1){ s.submit('خطأ'); s.showMe(); }
+    else s.submit(group.map(j=>words[j]).join(' '));
   }
   assert.deepEqual(answers, [[0,2,true],[2,3,false],[3,6,true]]);
+  assert.deepEqual(words.map((_,i)=>s.mark(i)), ['known','known','missed','known','known','known']);
   assert.equal(s.prompt, null);
   assert.equal(JSON.stringify({words,groups}), before);
 });
@@ -54,20 +106,32 @@ test('20 words are allowed, but a group over four disables only sentence testing
   const words = Array.from({length:20}, (_,i)=>String(i));
   const groups = Array.from({length:5}, (_,i)=>[0,1,2,3].map(n=>4*i+n));
   const s = createRecallSession(words, groups, assert.fail);
-  s.tapSentence();
+  s.start('sentence');
   assert.equal(s.prompt.kind, 'group');
   for(const [input,ranges] of [
     [words.slice(0,7), [[0,1,2,3,4],[5,6]]],
     [words.concat('20'), [...groups,[20]]]
   ]){
-    const t = createRecallSession(input, ranges, assert.fail);
-    t.tapSentence();
+    const answers = [];
+    const t = createRecallSession(input, ranges, (_,known) => answers.push(known));
+    t.start('sentence');
     assert.equal(t.prompt, null);
-    t.tapWord(0);
-    t.tapWord(0);
-    assert.equal(t.prompt.revealed, true);
-    // Discarding an unfinished prompt must never invoke the recorder.
+    t.start('word');
+    t.pickWord(0);
+    t.submit('0');
+    assert.deepEqual(answers, [true]);
   }
+});
+
+test('punctuation on its own is never the thing to type', () => {
+  const s = createRecallSession(['/','risk','/','hot'], [[0],[1,2],[3]], ()=>{});
+  s.start('word');
+  s.pickWord(0);
+  assert.equal(s.prompt, null);
+  s.start('sentence');
+  assert.equal(s.prompt.start, 1);
+  assert.equal(s.submit('risk').correct, true);
+  assert.equal(s.prompt.start, 3);
 });
 
 test('scores distinguish sentences, repeated words and singleton groups across sessions', async t => {
@@ -103,9 +167,8 @@ test('damaged or blocked storage cannot interrupt the next prompt', t => {
   }
   Object.defineProperty(globalThis,'localStorage',{configurable:true,get(){ throw Error('blocked'); }});
   const s = createRecallSession(['a','b','c'], [[0,1],[2]], (p,v)=>recordRecall('id',p,v));
-  s.tapSentence();
-  s.tapSentence();
-  s.rate(false);
+  s.start('sentence');
+  s.submit('a b');
   assert.equal(s.selected(2),true);
 });
 
@@ -118,7 +181,7 @@ test('night palette meets AA for text and control outlines', () => {
   }));
   for(const [light,dark,min] of [
     ['text','tile',4.5],['text','sky',4.5],['ink','sky',4.5],['ink','hill',4.5],
-    ['cue','tile',4.5],['cue','sky',4.5],['known','sky',4.5],['missed','sky',4.5],
+    ['cue','tile',4.5],['cue','sky',4.5],['known','sky',4.5],['known','tile',4.5],['missed','sky',4.5],['missed','tile',4.5],['ink','tile',4.5],
     ['edge','tile',3]
   ]) assert.ok((colors[light]+0.05)/(colors[dark]+0.05)>=min, light+' on '+dark);
 });

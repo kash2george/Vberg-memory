@@ -1328,7 +1328,7 @@ function applyTheme(){
   var inp=document.getElementById('inp');
   var testButton=document.getElementById('testMe');
   if(testButton){
-    testButton.style.color=T.ink;
+    testButton.classList.toggle('dark',isDark);
     testButton.disabled=state.charMode || !sent.textContent;
   }
   if(bot)  bot.style.background=noColor?(isDark?'#111':'#f5f0e8'):T.botBg;
